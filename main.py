@@ -15,7 +15,13 @@ import argparse
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "src")
+from pathlib import Path
+
+# Print box-drawing characters correctly on Windows terminals
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from data_loader       import fetch_data, add_technical_indicators
 from lstm_model        import LSTMForecaster
