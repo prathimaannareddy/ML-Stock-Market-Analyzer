@@ -2,7 +2,11 @@
 portfolio.py
 ------------
 Mean-variance (Markowitz) portfolio optimization with Sharpe ratio maximization.
-Uses Monte Carlo sampling + analytical efficient-frontier computation.
+Samples random long-only portfolios (Monte Carlo) and picks the one with the
+highest Sharpe ratio. The efficient frontier is approximated from the same
+samples. A numerical optimiser (e.g. scipy.optimize.minimize) would find the
+exact optimum; Monte Carlo is used here because it is simple and shows the whole
+risk/return cloud.
 """
 
 import numpy as np
@@ -48,7 +52,10 @@ class PortfolioOptimizer:
         prices  = pd.DataFrame(price_dict).dropna()
         returns = prices.pct_change().dropna()
 
-        mu  = returns.mean().values * 252          # annualized
+        # Annualise with 252 trading days: mean x 252, covariance x 252
+        # (so volatility scales with sqrt(252)). These are historical estimates;
+        # expected returns in particular are noisy and drive the weights strongly.
+        mu  = returns.mean().values * 252
         cov = returns.cov().values  * 252
         cor = returns.corr().values
         n   = len(tickers)
@@ -68,22 +75,24 @@ class PortfolioOptimizer:
         v_opt = float(v_mc[best_idx])
         s_opt = float(s_mc[best_idx])
 
-        # ── Efficient frontier (parametric) ────────────────────────────────
+        # ── Efficient frontier (approximated from the Monte Carlo samples) ──
         target_rets = np.linspace(mu.min(), mu.max(), 80)
         f_vols = []
         for tr in target_rets:
-            # Find min-variance portfolio at this target return
-            # Closed-form approximation via weighted interpolation
+            # Lowest volatility among the 50 sampled portfolios whose
+            # return is closest to this target return
             idx = np.argsort(np.abs(r_mc - tr))[:50]
             f_vols.append(float(v_mc[idx].min()))
         f_vols = np.array(f_vols)
         f_sharpes = (target_rets - self.rfr) / f_vols
 
-        # ── Max drawdown (on equal-weight for simplicity) ──────────────────
-        eq = prices.mean(axis=1)
-        roll_max = eq.cummax()
-        dd = (eq - roll_max) / roll_max
-        max_dd = float(dd.min())
+        # ── Max drawdown of the optimal portfolio ──────────────────────────
+        # Growth of $1 invested with the optimal weights (rebalanced daily),
+        # then the largest fall from a previous peak.
+        port_returns = returns.values @ w_opt
+        wealth = np.cumprod(1 + port_returns)
+        running_peak = np.maximum.accumulate(wealth)
+        max_dd = float(np.min(wealth / running_peak - 1))
 
         return PortfolioResult(
             tickers=tickers,

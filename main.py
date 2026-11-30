@@ -45,34 +45,41 @@ def run_single(ticker: str, verbose: bool = True) -> dict:
 
     # ── 1. Data ──────────────────────────────────────────────────────────────
     if verbose: print("\n[1/4] Loading data & computing indicators …")
-    raw = fetch_data(ticker, period="2y")
+    raw = fetch_data(ticker, period="5y")
     df  = add_technical_indicators(raw)
     if verbose:
+        print(f"  Data source: {raw.attrs.get('source', 'unknown')}")
         print(f"  Rows: {len(df)}  |  Columns: {len(df.columns)}")
         print(f"  Date range: {df.index[0].date()} → {df.index[-1].date()}")
         print(f"  Latest close: ${df['Close'].iloc[-1]:.2f}")
 
     # ── 2. LSTM ───────────────────────────────────────────────────────────────
-    if verbose: print("\n[2/4] Training LSTM forecaster …")
-    lstm = LSTMForecaster(seq_len=60, hidden=64, epochs=50)
-    lstm.fit(df["Close"].values)
+    if verbose: print("\n[2/4] Training LSTM forecaster (NumPy, BPTT + Adam) …")
+    lstm = LSTMForecaster(seq_len=60, hidden=32, epochs=30)
+    lstm.fit(raw["Close"].values)          # full price history, not only indicator rows
     forecast, ci_up, ci_lo = lstm.predict_sequence(n_steps=30)
     metrics = lstm.eval_metrics()
+    last_close = raw["Close"].iloc[-1]
     if verbose:
         print(f"  30-day forecast: ${forecast[-1]:.2f}  "
-              f"({'▲' if forecast[-1] > df['Close'].iloc[-1] else '▼'}"
-              f" {abs((forecast[-1]/df['Close'].iloc[-1]-1)*100):.1f}%)")
-        print(fmt("MAE",  f"${metrics['MAE']:.2f}"))
-        print(fmt("RMSE", f"${metrics['RMSE']:.2f}"))
-        print(fmt("R²",   f"{metrics['R2']:.4f}"))
-        print(fmt("Directional accuracy", f"{metrics['Directional_Accuracy']*100:.1f}%"))
+              f"({'▲' if forecast[-1] > last_close else '▼'}"
+              f" {abs((forecast[-1]/last_close-1)*100):.1f}%)  "
+              f"95% band ${ci_lo[-1]:.2f} – ${ci_up[-1]:.2f}")
+        print(f"  Best epoch {metrics['Best_Epoch']}/{lstm.epochs}, "
+              f"validated on the last {metrics['Val_Samples']} days")
+        print(fmt("MAE  (LSTM vs naive)", f"${metrics['MAE']:.2f} vs ${metrics['Naive_MAE']:.2f}"))
+        print(fmt("RMSE (LSTM vs naive)", f"${metrics['RMSE']:.2f} vs ${metrics['Naive_RMSE']:.2f}"))
+        print(fmt("R² (price level)", f"{metrics['R2']:.4f}"))
+        print(fmt("Directional accuracy", f"{metrics['Directional_Accuracy']*100:.1f}% "
+                  f"(always-up: {metrics['Up_Day_Rate']*100:.1f}%)"))
 
     # ── 3. Sentiment ──────────────────────────────────────────────────────────
     if verbose: print("\n[3/4] Sentiment analysis …")
     sa   = SentimentAnalyzer()
     sent = sa.analyze(ticker)
     if verbose:
-        print(f"  Composite: {sent.composite*100:.0f}/100  [{sent.label}]")
+        note = "  (SIMULATED demo headlines)" if sent.simulated else ""
+        print(f"  Composite: {sent.composite*100:.0f}/100  [{sent.label}]{note}")
         for src, sc in sent.sources.items():
             bar = "█" * int(sc * 20) + "░" * (20 - int(sc * 20))
             print(f"  {src:<22} {bar} {sc*100:.0f}%")
@@ -85,8 +92,12 @@ def run_single(ticker: str, verbose: bool = True) -> dict:
     cv   = trm.cv_scores(df)
     if verbose:
         print(sigs.to_string(index=False))
-        print(f"\n  CV MAE: {cv['CV_MAE_mean']:.5f} ± {cv['CV_MAE_std']:.5f}")
-        print(f"  CV RMSE: {cv['CV_RMSE_mean']:.5f} ± {cv['CV_RMSE_std']:.5f}")
+        print(f"\n  Walk-forward CV (5 folds):")
+        print(f"  Return MAE  : {cv['CV_MAE_mean']:.5f} ± {cv['CV_MAE_std']:.5f}"
+              f"   (baseline 'predict 0%': {cv['Baseline_MAE']:.5f})")
+        print(f"  Return RMSE : {cv['CV_RMSE_mean']:.5f} ± {cv['CV_RMSE_std']:.5f}")
+        print(f"  Direction accuracy: {cv['CV_Dir_Accuracy']*100:.1f}%"
+              f"   (baseline 'majority class': {cv['Baseline_Dir_Accuracy']*100:.1f}%)")
 
         imp_sorted = sorted(trm.feature_importances_.items(),
                             key=lambda x: x[1], reverse=True)[:5]

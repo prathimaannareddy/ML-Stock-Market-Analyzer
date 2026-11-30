@@ -1,7 +1,11 @@
-numpy
-pandas
-scikit-learn
-yfinance
-matplotlib
-seaborn
+# Versions this project was tested with (Python 3.13)
+numpy==2.5.2
+pandas==3.0.5
+scikit-learn==1.9.0
+yfinance==1.8.0
+matplotlib==3.11.1
+seaborn==0.13.2
+pytest==9.1.1
+# For running the notebook
 jupyter
+ipykernel==7.4.0
